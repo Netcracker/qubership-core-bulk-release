@@ -79,9 +79,13 @@ class ReleaseNotesGeneratorTest {
         List<CommitEntry> commits = generator.collectCommits(repo, sincePrev.get(), "mod-a-1.0.2", "mod-a");
         assertEquals(2, commits.size());
 
-        // Missing sinceTag fails fast.
+        // Missing sinceTag and non-tag refs (branch name / HEAD) fail fast.
         assertThrows(IllegalArgumentException.class,
                 () -> generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", "27.1-M99"));
+        assertThrows(IllegalArgumentException.class,
+                () -> generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", "HEAD"));
+        assertThrows(IllegalArgumentException.class,
+                () -> generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", "main"));
 
         // Unreachable sinceTag on another branch fails fast.
         git(repo, "checkout", "-b", "side");
@@ -93,17 +97,17 @@ class ReleaseNotesGeneratorTest {
     }
 
     @Test
-    void collectCommitsExcludesToolCommitsAndRespectsFirstParentAndPath(@TempDir Path tempDir) throws Exception {
+    void collectCommitsExcludesToolAndMergeCommitsAndRespectsPath(@TempDir Path tempDir) throws Exception {
         Path repo = initGitRepo(tempDir.resolve("mono"));
 
         writeAndCommit(repo, "mod-a/a.txt", "1", "feat: initial");
         git(repo, "tag", "mod-a-1.0.0");
 
-        // Commit on a side branch merged with --no-ff; --first-parent should keep only the merge commit.
+        // GitHub merge-commit PR: --no-merges skips "Merge pull request #295" and keeps the underlying fix commit.
         git(repo, "checkout", "-b", "feature/side");
-        writeAndCommit(repo, "mod-a/a.txt", "2", "fix: internal branch commit");
+        writeAndCommit(repo, "mod-a/a.txt", "2", "fix: internal branch fix");
         git(repo, "checkout", "main");
-        git(repo, "merge", "--no-ff", "feature/side", "-m", "feat: merged feature (#42)");
+        git(repo, "merge", "--no-ff", "feature/side", "-m", "Merge pull request #295 from user/feature-side");
 
         // Commit touching a different module must not appear for mod-a.
         writeAndCommit(repo, "mod-b/b.txt", "1", "feat: unrelated module change");
@@ -117,8 +121,8 @@ class ReleaseNotesGeneratorTest {
 
         List<CommitEntry> commits = generator.collectCommits(repo, "mod-a-1.0.0", "mod-a-1.0.1", "mod-a");
         assertEquals(1, commits.size());
-        assertEquals("feat: merged feature (#42)", commits.getFirst().subject());
-        assertEquals(CommitCategory.FEATURES, commits.getFirst().category());
+        assertEquals("fix: internal branch fix", commits.getFirst().subject());
+        assertEquals(CommitCategory.BUG_FIXES, commits.getFirst().category());
     }
 
     @Test
@@ -154,8 +158,11 @@ class ReleaseNotesGeneratorTest {
                 "chore(deps): switch inter-module deps to SNAPSHOT after release")) {
             assertTrue(ReleaseNotesGenerator.isToolCommit(toolMsg), toolMsg);
         }
-        String regularMsg = "fix: preserve snapshot behavior";
-        assertFalse(ReleaseNotesGenerator.isToolCommit(regularMsg), regularMsg);
+        for (String regularMsg : List.of(
+                "fix: preserve snapshot behavior",
+                "fix: do not switch inter-module deps to SNAPSHOT on LTS")) {
+            assertFalse(ReleaseNotesGenerator.isToolCommit(regularMsg), regularMsg);
+        }
     }
 
     @Test
@@ -203,6 +210,15 @@ class ReleaseNotesGeneratorTest {
         assertTrue(fullMd.contains("### `mod-b` (`mod-b-1.0.1`)"), fullMd);
         assertFalse(fullMd.contains("### `mod-c`"), fullMd);
         assertTrue(fullMd.contains("<summary>Dependencies (1)</summary>"), fullMd);
+
+        int modAStart = fullMd.indexOf("### `mod-a` (`mod-a-1.0.1`)");
+        int modBStart = fullMd.indexOf("### `mod-b` (`mod-b-1.0.1`)");
+        String modASection = fullMd.substring(modAStart, modBStart);
+        String modBSection = fullMd.substring(modBStart);
+        assertTrue(modASection.contains("- feat: shared change across mod-a and mod-b (#101)"), modASection);
+        assertTrue(modASection.contains("- chore(deps): bump jackson (#102)"), modASection);
+        assertTrue(modBSection.contains("- feat: shared change across mod-a and mod-b (#101)"), modBSection);
+        assertFalse(modBSection.contains("bump jackson"), modBSection);
 
         // Partial release (only mod-c): renders all-empty notice without leaking mod-a/mod-b commits.
         Result partialEmpty = new Result();

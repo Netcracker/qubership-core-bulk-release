@@ -91,7 +91,7 @@ The tool includes sophisticated dependency analysis capabilities:
 
 ### 11. Release Notes
 
-- **`--releaseNotesFile <path>`**: Generates aggregated Markdown release notes for all modules released in the run. When enabled, the CLI clones full Git history (or unshallows an existing shallow clone) and fetches tags, then collects `--first-parent` commits per module `pomFolder` between each module's previous merged semver tag and its newly created release tag.
+- **`--releaseNotesFile <path>`**: Generates aggregated Markdown release notes for all modules released in the run. When enabled, the CLI clones full Git history (or unshallows an existing shallow clone) and fetches tags, then collects `--no-merges` commits per module `pomFolder` between each module's previous merged semver tag and its newly created release tag.
 - **`--releaseNotesSinceTag <tag>`**: Optional base tag (requires `--releaseNotesFile`) used as the lower bound for every released module instead of per-module semver tags, for example to include commits from a previous failed deployment attempt since the last drop tag.
 - **Formatting**: Excludes automated release-tool commits, groups functional changes by Conventional Commit category, collapses dependency updates inside `<details>`, and marks unchanged modules as `No functional changes`.
 

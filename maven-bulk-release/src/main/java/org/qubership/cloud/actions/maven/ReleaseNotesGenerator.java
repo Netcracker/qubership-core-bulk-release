@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 /**
  * Generates aggregated Markdown release notes for Maven modules released in a bulk release run.
  *
- * <p>For each released module, collects {@code --first-parent} commits restricted to the module's
+ * <p>For each released module, collects {@code --no-merges} commits restricted to the module's
  * {@code pomFolder} between the resolved base tag and the module's newly created release tag,
  * excludes automated release-tool commits, classifies the remaining commits, and renders a summary
  * table followed by per-module change sections.
@@ -42,6 +42,8 @@ public class ReleaseNotesGenerator {
             Pattern.compile("^feat(?:\\([^)]*\\))?:\\s*.*", Pattern.CASE_INSENSITIVE);
     private static final Pattern FIX_HEADER_PATTERN =
             Pattern.compile("^(?:fix|perf|revert)(?:\\([^)]*\\))?:\\s*.*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SNAPSHOT_SWITCH_TOOL_PATTERN =
+            Pattern.compile("^(?:chore\\(deps\\):\\s*)?switch inter-module deps to snapshot\\b.*", Pattern.CASE_INSENSITIVE);
     private static final Set<String> BOT_AUTHORS = Set.of("renovate[bot]", "dependabot[bot]");
 
     /** Category assigned to a non-tool commit in rendered release notes. */
@@ -173,16 +175,22 @@ public class ReleaseNotesGenerator {
      */
     Optional<String> resolveBaseTag(Path repoDir, String newTag, String tagPrefix, String sinceTag) {
         if (sinceTag != null && !sinceTag.isBlank()) {
-            CommandOutput verify = runGit(repoDir, "rev-parse", "--verify", "--quiet", sinceTag + "^{commit}");
+            String tagRef = "refs/tags/" + sinceTag;
+            CommandOutput verify = runGit(repoDir, "rev-parse", "--verify", "--quiet", tagRef + "^{commit}");
             if (verify.exitCode() != 0) {
                 throw new IllegalArgumentException(
                         "Base tag '" + sinceTag + "' does not exist in repository " + repoDir);
             }
+            String sinceSha = verify.stdout().trim();
             CommandOutput ancestor = runGit(repoDir, "merge-base", "--is-ancestor",
-                    sinceTag + "^{commit}", newTag + "^{commit}");
-            if (ancestor.exitCode() != 0) {
+                    sinceSha, newTag + "^{commit}");
+            if (ancestor.exitCode() == 1) {
                 throw new IllegalArgumentException(
                         "Base tag '" + sinceTag + "' is not an ancestor of release tag '" + newTag + "'");
+            }
+            if (ancestor.exitCode() != 0) {
+                throw new IllegalStateException(
+                        "git merge-base failed for '" + sinceTag + "' and '" + newTag + "': " + ancestor.stderr().trim());
             }
             return Optional.of(sinceTag);
         }
@@ -220,17 +228,17 @@ public class ReleaseNotesGenerator {
     }
 
     /**
-     * Collects {@code --first-parent} non-tool commits between {@code previousTag} (exclusive) and
+     * Collects {@code --no-merges} non-tool commits between {@code previousTag} (exclusive) and
      * {@code newTag} (inclusive), optionally restricted to {@code pomFolder}.
      */
     List<CommitEntry> collectCommits(Path repoDir, String previousTag, String newTag, String pomFolder) {
         String range = (previousTag == null || previousTag.isBlank())
                 ? newTag + "^{commit}"
-                : previousTag + "^{commit}.." + newTag + "^{commit}";
+                : "refs/tags/" + previousTag + "^{commit}.." + newTag + "^{commit}";
 
         List<String> args = new ArrayList<>();
         args.add("log");
-        args.add("--first-parent");
+        args.add("--no-merges");
         args.add("--format=%H%x1f%an%x1f%s%x1f%b%x1e");
         args.add(range);
         if (pomFolder != null && !pomFolder.isBlank()) {
@@ -275,7 +283,7 @@ public class ReleaseNotesGenerator {
         String lower = trimmed.toLowerCase(Locale.ROOT);
         return trimmed.startsWith("[maven-release-plugin]")
                 || lower.startsWith("updating dependencies before release")
-                || lower.contains("switch inter-module deps to snapshot");
+                || SNAPSHOT_SWITCH_TOOL_PATTERN.matcher(trimmed).matches();
     }
 
     /** Classifies a commit by Conventional Commit header, body, and author. */
@@ -362,7 +370,11 @@ public class ReleaseNotesGenerator {
 
     private static void assertFullHistory(Path repoDir) {
         CommandOutput shallow = runGit(repoDir, "rev-parse", "--is-shallow-repository");
-        if (shallow.exitCode() == 0 && "true".equalsIgnoreCase(shallow.stdout().trim())) {
+        if (shallow.exitCode() != 0) {
+            throw new IllegalStateException(
+                    "git rev-parse --is-shallow-repository failed for " + repoDir + ": " + shallow.stderr().trim());
+        }
+        if ("true".equalsIgnoreCase(shallow.stdout().trim())) {
             throw new IllegalStateException(
                     "Repository " + repoDir + " is a shallow clone; full history is required to generate release notes");
         }

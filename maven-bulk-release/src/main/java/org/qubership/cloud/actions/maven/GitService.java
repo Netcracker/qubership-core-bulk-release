@@ -86,13 +86,14 @@ public class GitService {
             String branch = repository.getBranch();
             if (repositoryDirExists && Files.list(repositoryDirPath).findAny().isPresent()) {
                 git = Git.open(repositoryDirPath.toFile());
-                if (this.gitConfig.isFullHistory()
-                        && Files.exists(repositoryDirPath.resolve(".git").resolve("shallow"))) {
-                    git.fetch()
+                if (this.gitConfig.isFullHistory()) {
+                    var fetchCommand = git.fetch()
                             .setCredentialsProvider(this.gitConfig.getCredentialsProvider())
-                            .setUnshallow(true)
-                            .setTagOpt(TagOpt.FETCH_TAGS)
-                            .call();
+                            .setTagOpt(TagOpt.FETCH_TAGS);
+                    if (Files.exists(repositoryDirPath.resolve(".git").resolve("shallow"))) {
+                        fetchCommand.setUnshallow(true);
+                    }
+                    fetchCommand.call();
                 }
                 try {
                     git.checkout().setForced(true).setName(branch).call();
