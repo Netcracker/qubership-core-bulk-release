@@ -86,6 +86,14 @@ public class GitService {
             String branch = repository.getBranch();
             if (repositoryDirExists && Files.list(repositoryDirPath).findAny().isPresent()) {
                 git = Git.open(repositoryDirPath.toFile());
+                if (this.gitConfig.isFullHistory()
+                        && Files.exists(repositoryDirPath.resolve(".git").resolve("shallow"))) {
+                    git.fetch()
+                            .setCredentialsProvider(this.gitConfig.getCredentialsProvider())
+                            .setUnshallow(true)
+                            .setTagOpt(TagOpt.FETCH_TAGS)
+                            .call();
+                }
                 try {
                     git.checkout().setForced(true).setName(branch).call();
                 } catch (RefNotFoundException e) {
@@ -97,16 +105,18 @@ public class GitService {
                     printWriter.println(String.format("Checking out %s from: [%s]", repository.getUrl(), branch));
                     Files.createDirectories(repositoryDirPath);
 
-                    git = Git.cloneRepository()
+                    var cloneCommand = Git.cloneRepository()
                             .setCredentialsProvider(this.gitConfig.getCredentialsProvider())
                             .setURI(repository.getUrl())
                             .setDirectory(repositoryDirPath.toFile())
-                            .setDepth(1)
                             .setBranch(branch)
                             .setCloneAllBranches(false)
                             .setTagOption(TagOpt.FETCH_TAGS)
-                            .setProgressMonitor(this.gitConfig.isPrintProgress() ? new TextProgressMonitor(printWriter) : null)
-                            .call();
+                            .setProgressMonitor(this.gitConfig.isPrintProgress() ? new TextProgressMonitor(printWriter) : null);
+                    if (!this.gitConfig.isFullHistory()) {
+                        cloneCommand.setDepth(1);
+                    }
+                    git = cloneCommand.call();
                 } finally {
                     printWriter.flush();
                 }
