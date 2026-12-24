@@ -30,6 +30,11 @@ public class RenovateConfigCli implements Runnable {
             converter = YamlFromFileConverter.class)
     private List<Map<String, Object>> jsonListFromFiles = new ArrayList<>();
 
+    @CommandLine.Option(names = {"--exceptionsFile"},
+            description = "File (json/yaml) with exceptions: its packageRules are placed after all other rules, so they win over the calculated versions",
+            converter = YamlFromFileConverter.class)
+    private List<Map<String, Object>> exceptionsFromFiles = new ArrayList<>();
+
     @CommandLine.Option(names = {"--gavs", "--strictGavs"}, split = ",",
             description = "comma seperated list of GAVs to be used for building renovate config", converter = GAVConverter.class)
     private Set<GAV> strictGavs = new HashSet<>();
@@ -88,7 +93,7 @@ public class RenovateConfigCli implements Runnable {
             Stream.concat(jsonListFromFiles.stream(), jsonList.stream())
                     .forEach(json -> config.putAll(renovateRulesService.mergeMaps(json, config)));
 
-            config.put("repositories", Stream.concat(repositories.stream(), repositoriesFromFile.stream())
+            List<Map<String, Object>> repositoriesConfig = Stream.concat(repositories.stream(), repositoriesFromFile.stream())
                     .map(r -> {
                         Map<String, Object> result = new LinkedHashMap<>();
                         result.put("repository", r.getDir());
@@ -107,7 +112,8 @@ public class RenovateConfigCli implements Runnable {
                                 .ifPresent(v -> result.put("addLabels", Arrays.stream(v.split(";"))
                                         .filter(s -> !s.isBlank()).toList()));
                         return result;
-                    }).toList());
+                    }).toList();
+            if (!repositoriesConfig.isEmpty()) config.put("repositories", repositoriesConfig);
 
             // group by the same groupId and version
             if (strictGavsFile != null) {
@@ -122,6 +128,12 @@ public class RenovateConfigCli implements Runnable {
             List<Map> packageRules = (List<Map>) config.computeIfAbsent("packageRules", k -> new ArrayList<>());
             packageRules.addAll(renovateRulesService.gavsToRules(strictGavs, null, groupNamePatternsMap, addGroupName));
             packageRules.addAll(renovateRulesService.gavsToRules(patchGavs, VersionIncrementType.PATCH, groupNamePatternsMap, addGroupName));
+            for (Map<String, Object> exceptions : exceptionsFromFiles) {
+                if (exceptions == null || !(exceptions.get("packageRules") instanceof List<?> rules)) {
+                    throw new IllegalArgumentException("--exceptionsFile must contain a 'packageRules' list");
+                }
+                packageRules.addAll((List<Map>) rules);
+            }
 
             String result = switch (renovateConfigOutputFormat) {
                 case JS -> RenovateConfigConverter.toJs(config);

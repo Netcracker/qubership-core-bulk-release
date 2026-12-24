@@ -1,14 +1,20 @@
 package org.qubership.cloud.actions.renovate;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.qubership.cloud.actions.renovate.model.RenovateConfigOutputFormat;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -345,5 +351,68 @@ public class RenovateConfigConverterTest {
             String expectedResult = new String(Objects.requireNonNull(getClass().getClassLoader().getResourceAsStream(expectedFileName)).readAllBytes(), UTF_8);
             Assertions.assertEquals(expectedResult, result);
         }
+    }
+
+    @Test
+    public void exceptionsFollowAllOtherPackageRules(@TempDir Path dir) throws Exception {
+        Path exceptionsFile = Files.writeString(dir.resolve("exceptions.yaml"), """
+                packageRules:
+                  - matchPackageNames: ["org.strict:lib"]
+                    allowedVersions: "<2"
+                  - matchPackageNames: ["org.patch:lib"]
+                    enabled: false
+                """);
+        Path outputFile = dir.resolve("result.json");
+
+        int status = RenovateConfigCli.run(
+                "--renovateConfigOutputFile=" + outputFile,
+                "--renovateConfigOutputFormat=JSON",
+                "--addGroupName=false",
+                "--exceptionsFile=" + exceptionsFile,
+                "--fromJson={'packageRules':[{'matchManagers':['maven'],'enabled':true}]}",
+                "--strictGavs=org.strict:lib:1.2.3",
+                "--patchGavs=org.patch:lib:4.5.6");
+
+        Assertions.assertEquals(0, status);
+        Assertions.assertEquals(List.of(
+                Map.of("matchManagers", List.of("maven"), "enabled", true),
+                Map.of("matchPackageNames", List.of("org.strict:lib"), "allowedVersions", "/^1.2.3$/"),
+                Map.of("matchPackageNames", List.of("org.patch:lib"), "allowedVersions", "/^4\\.5(\\.\\d+)+$/"),
+                Map.of("matchPackageNames", List.of("org.strict:lib"), "allowedVersions", "<2"),
+                Map.of("matchPackageNames", List.of("org.patch:lib"), "enabled", false)
+        ), readJson(outputFile).get("packageRules"));
+    }
+
+    @Test
+    public void exceptionsFileWithoutPackageRulesIsRejected(@TempDir Path dir) throws Exception {
+        Path exceptionsFile = Files.writeString(dir.resolve("exceptions.yaml"), "packageRule: []");
+        Path outputFile = dir.resolve("result.json");
+
+        int status = RenovateConfigCli.run(
+                "--renovateConfigOutputFile=" + outputFile,
+                "--renovateConfigOutputFormat=JSON",
+                "--exceptionsFile=" + exceptionsFile);
+
+        Assertions.assertAll(
+                () -> Assertions.assertEquals(1, status, "exit code"),
+                () -> Assertions.assertFalse(Files.exists(outputFile), "output file exists"));
+    }
+
+    @Test
+    public void repositoriesAreOmittedWhenNoneArePassed(@TempDir Path dir) throws Exception {
+        Path outputFile = dir.resolve("result.json");
+
+        int status = RenovateConfigCli.run(
+                "--renovateConfigOutputFile=" + outputFile,
+                "--renovateConfigOutputFormat=JSON",
+                "--strictGavs=org.strict:lib:1.2.3");
+
+        Assertions.assertEquals(0, status);
+        Assertions.assertEquals(Set.of("packageRules"), readJson(outputFile).keySet());
+    }
+
+    private static Map<String, Object> readJson(Path file) throws Exception {
+        return new ObjectMapper().readValue(file.toFile(), new TypeReference<>() {
+        });
     }
 }
