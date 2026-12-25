@@ -1,14 +1,20 @@
 package org.qubership.cloud.actions.renovate;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.qubership.cloud.actions.renovate.model.RenovateConfigOutputFormat;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -345,5 +351,40 @@ public class RenovateConfigConverterTest {
             String expectedResult = new String(Objects.requireNonNull(getClass().getClassLoader().getResourceAsStream(expectedFileName)).readAllBytes(), UTF_8);
             Assertions.assertEquals(expectedResult, result);
         }
+    }
+
+    @Test
+    public void repositoriesAreOmittedWhenNoneArePassed(@TempDir Path dir) throws Exception {
+        Path outputFile = dir.resolve("result.json");
+
+        int status = RenovateConfigCli.run(
+                "--renovateConfigOutputFile=" + outputFile,
+                "--renovateConfigOutputFormat=JSON",
+                "--strictGavs=org.test:lib:1.2.3");
+
+        Assertions.assertEquals(0, status);
+        Assertions.assertEquals(Set.of("packageRules"), new ObjectMapper().readValue(outputFile.toFile(), Map.class).keySet());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"--strictGavsFile", "--patchGavsFile"})
+    public void aGavsFileWithoutGavsIsRejected(String option, @TempDir Path dir) throws Exception {
+        Path gavsFile = Files.writeString(dir.resolve("gavs.txt"), "\n");
+        Path outputFile = Files.writeString(dir.resolve("result.json"), "previous config");
+
+        int status = RenovateConfigCli.run("--renovateConfigOutputFile=" + outputFile, option + "=" + gavsFile);
+
+        Assertions.assertAll(
+                () -> Assertions.assertEquals(1, status, "exit code"),
+                () -> Assertions.assertEquals("previous config", Files.readString(outputFile)));
+    }
+
+    @Test
+    public void aFailedWriteOfTheConfigIsAnError(@TempDir Path dir) {
+        int status = RenovateConfigCli.run(
+                "--renovateConfigOutputFile=" + dir.resolve("absent").resolve("result.json"),
+                "--strictGavs=org.test:lib:1.2.3");
+
+        Assertions.assertEquals(1, status, "exit code");
     }
 }
