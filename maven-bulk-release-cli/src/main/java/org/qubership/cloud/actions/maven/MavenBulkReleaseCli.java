@@ -112,8 +112,14 @@ public class MavenBulkReleaseCli implements Runnable {
     @CommandLine.Option(names = {"--dependencyGraphFile"}, description = "File path to save dependencies graph in DOT format")
     private String dependencyGraphFile;
 
-    @CommandLine.Option(names = {"--gavsResultFile"}, description = "File path to save dependencies graph in DOT format")
+    @CommandLine.Option(names = {"--gavsResultFile"}, description = "File path to save released GAVs to")
     private String gavsResultFile;
+
+    @CommandLine.Option(names = {"--releaseNotesFile"}, description = "File path to save Markdown release notes to")
+    private String releaseNotesFile;
+
+    @CommandLine.Option(names = {"--releaseNotesSinceTag"}, description = "Optional aggregated release tag used to resolve each module's highest reachable semver base tag instead of <newTag>^")
+    private String releaseNotesSinceTag;
 
     public static void main(String... args) {
         CommandLine commandLine = new CommandLine(new MavenBulkReleaseCli());
@@ -133,6 +139,11 @@ public class MavenBulkReleaseCli implements Runnable {
                 throw new IllegalArgumentException("repositories cannot be empty");
             }
 
+            boolean generateReleaseNotes = releaseNotesFile != null && !releaseNotesFile.isBlank();
+            if (!generateReleaseNotes && releaseNotesSinceTag != null && !releaseNotesSinceTag.isBlank()) {
+                throw new IllegalArgumentException("--releaseNotesSinceTag requires --releaseNotesFile");
+            }
+
             GitConfig gitConfig = GitConfig.builder()
                     .url(gitURL)
                     .username(gitUsername)
@@ -140,6 +151,7 @@ public class MavenBulkReleaseCli implements Runnable {
                     .password(gitPassword)
                     .checkoutParallelism(checkoutParallelism)
                     .printProgress(gitPrintProgress)
+                    .fullHistory(generateReleaseNotes)
                     .build();
 
             MavenConfig mavenConfig = MavenConfig.builder()
@@ -164,6 +176,8 @@ public class MavenBulkReleaseCli implements Runnable {
                     .skipTests(skipTests)
                     .dryRun(dryRun)
                     .switchInterModuleDepsToSnapshot(switchInterModuleDepsToSnapshot)
+                    .generateReleaseNotes(generateReleaseNotes)
+                    .releaseNotesSinceTag(releaseNotesSinceTag)
                     .runParallelism(runParallelism)
                     .logsToConsole(logsToConsole)
                     .build();
@@ -211,6 +225,19 @@ public class MavenBulkReleaseCli implements Runnable {
                     Files.writeString(resultPath, graph, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
                 } catch (Exception e) {
                     log.error("Failed to write dependency graph to file {}", dependencyGraphFile, e);
+                }
+            }
+            if (generateReleaseNotes) {
+                try {
+                    Path notesPath = Paths.get(releaseNotesFile);
+                    if (notesPath.getParent() != null) {
+                        Files.createDirectories(notesPath.getParent());
+                    }
+                    String notes = result.getReleaseNotes();
+                    log.info("Writing release notes to {}", notesPath);
+                    Files.writeString(notesPath, notes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+                } catch (Exception e) {
+                    log.error("Failed to write release notes to file {}", releaseNotesFile, e);
                 }
             }
         } catch (Exception e) {
