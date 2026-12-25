@@ -51,6 +51,10 @@ java -jar maven-bulk-release-cli/target/maven-bulk-release-cli-*-jar-with-depend
 java -jar maven-effective-dependencies-cli/target/maven-effective-dependencies-cli-*-jar-with-dependencies.jar --config config.yaml
 ```
 
+Each repository is read from the branch in its config. To read all of them from one branch, pass `--branch=<branch>`,
+for example `--branch=lts/26.4`. Repositories that do not have this branch are skipped with a log entry. The run fails
+if none of them has it or if the branches of a repository cannot be read.
+
 #### Renovate Config
 ```bash
 java -jar renovate-config-cli/target/renovate-config-cli-*-jar-with-dependencies.jar --config renovate.json
