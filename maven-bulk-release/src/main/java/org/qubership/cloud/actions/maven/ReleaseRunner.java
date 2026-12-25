@@ -158,6 +158,12 @@ public class ReleaseRunner {
             }
         }).toList();
 
+        result.setReleases(allReleases);
+        if (config.isGenerateReleaseNotes()) {
+            // Generate notes before pushing tags or deploying artifacts so any error fails cleanly.
+            result.setReleaseNotes(new ReleaseNotesGenerator().generate(result, config.getReleaseNotesSinceTag()));
+        }
+
         if (!config.isDryRun()) {
             Map<Integer, Map<String, List<RepositoryInfo>>> publishDependencyGraph = new TreeMap<>();
             AtomicInteger newLevel = new AtomicInteger(-1);
@@ -239,7 +245,6 @@ public class ReleaseRunner {
             switchInterModuleDepsToSnapshot(config, allReleases)
                     .forEach(repository -> pushBranch(config, repository));
         }
-        result.setReleases(allReleases);
         return result;
     }
 

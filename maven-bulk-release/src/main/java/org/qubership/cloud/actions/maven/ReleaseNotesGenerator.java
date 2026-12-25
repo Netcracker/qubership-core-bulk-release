@@ -122,9 +122,10 @@ public class ReleaseNotesGenerator {
      * Generates Markdown release notes for all modules in {@code result}.
      *
      * @param result completed bulk-release result
-     * @param sinceTag optional base tag used as the lower bound for every released module instead of
-     *                 per-module semver tags; must exist and be reachable from each module's new tag
-     *                 when non-blank
+     * @param sinceTag optional aggregated release tag used to bound per-module base tag discovery:
+     *                 for each module, selects its highest semver tag reachable from {@code sinceTag}
+     *                 instead of {@code newTag^}; must exist as a tag and be an ancestor of each
+     *                 module's new tag when non-blank
      * @return Markdown release notes
      * @throws NullPointerException     if {@code result} is null
      * @throws IllegalArgumentException if {@code result} has no releases, or {@code sinceTag} does not
@@ -169,9 +170,10 @@ public class ReleaseNotesGenerator {
     }
 
     /**
-     * Resolves the base tag for {@code newTag}. When {@code sinceTag} is non-blank, validates that it
-     * exists and is an ancestor of {@code newTag}; otherwise finds the highest semver tag merged into
-     * {@code newTag^} matching {@code tagPrefix}.
+     * Resolves the base tag for {@code newTag}. When {@code sinceTag} is non-blank, validates that
+     * {@code refs/tags/<sinceTag>} exists and is an ancestor of {@code newTag}, then finds the highest
+     * semver tag matching {@code tagPrefix} merged into {@code sinceTag}; otherwise finds the highest
+     * matching semver tag merged into {@code newTag^}.
      */
     Optional<String> resolveBaseTag(Path repoDir, String newTag, String tagPrefix, String sinceTag) {
         if (sinceTag != null && !sinceTag.isBlank()) {
@@ -192,7 +194,7 @@ public class ReleaseNotesGenerator {
                 throw new IllegalStateException(
                         "git merge-base failed for '" + sinceTag + "' and '" + newTag + "': " + ancestor.stderr().trim());
             }
-            return Optional.of(sinceTag);
+            return findHighestSemverTagMergedInto(repoDir, sinceSha, newTag, tagPrefix);
         }
         return findPreviousTag(repoDir, newTag, tagPrefix);
     }
@@ -208,10 +210,15 @@ public class ReleaseNotesGenerator {
         if (parentCheck.exitCode() != 0) {
             return Optional.empty();
         }
-        CommandOutput tagsOutput = runGit(repoDir, "tag", "--merged", newTag + "^{commit}^");
+        return findHighestSemverTagMergedInto(repoDir, newTag + "^{commit}^", newTag, tagPrefix);
+    }
+
+    private Optional<String> findHighestSemverTagMergedInto(
+            Path repoDir, String commitRef, String excludeTag, String tagPrefix) {
+        CommandOutput tagsOutput = runGit(repoDir, "tag", "--merged", commitRef);
         if (tagsOutput.exitCode() != 0) {
             throw new IllegalStateException(
-                    "git tag --merged failed for " + newTag + ": " + tagsOutput.stderr().trim());
+                    "git tag --merged failed for " + commitRef + ": " + tagsOutput.stderr().trim());
         }
 
         Pattern pattern = (tagPrefix == null || tagPrefix.isBlank())
@@ -220,7 +227,7 @@ public class ReleaseNotesGenerator {
 
         return tagsOutput.stdout().lines()
                 .map(String::trim)
-                .filter(line -> !line.isEmpty() && !line.equals(newTag))
+                .filter(line -> !line.isEmpty() && !line.equals(excludeTag))
                 .map(tag -> parseSemverTag(tag, pattern))
                 .flatMap(Optional::stream)
                 .max(Comparator.naturalOrder())

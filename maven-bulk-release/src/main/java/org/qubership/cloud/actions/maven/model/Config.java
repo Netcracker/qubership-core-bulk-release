@@ -24,6 +24,8 @@ public class Config {
     boolean skipTests;
     boolean dryRun;
     boolean switchInterModuleDepsToSnapshot;
+    boolean generateReleaseNotes;
+    String releaseNotesSinceTag;
     boolean logsToConsole;
     int runParallelism;
     @JsonIgnore
@@ -41,6 +43,8 @@ public class Config {
                    boolean skipTests,
                    boolean dryRun,
                    boolean switchInterModuleDepsToSnapshot,
+                   boolean generateReleaseNotes,
+                   String releaseNotesSinceTag,
                    boolean logsToConsole,
                    int runParallelism,
                    OutputStream summaryOutputStream) {
@@ -54,6 +58,8 @@ public class Config {
         this.skipTests = skipTests;
         this.dryRun = dryRun;
         this.switchInterModuleDepsToSnapshot = switchInterModuleDepsToSnapshot;
+        this.generateReleaseNotes = generateReleaseNotes;
+        this.releaseNotesSinceTag = releaseNotesSinceTag;
         this.logsToConsole = logsToConsole;
         this.runParallelism = runParallelism <= 0 ? 1 : runParallelism;
         this.versionIncrementType = versionIncrementType;

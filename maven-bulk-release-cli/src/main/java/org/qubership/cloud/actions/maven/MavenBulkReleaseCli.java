@@ -118,7 +118,7 @@ public class MavenBulkReleaseCli implements Runnable {
     @CommandLine.Option(names = {"--releaseNotesFile"}, description = "File path to save Markdown release notes to")
     private String releaseNotesFile;
 
-    @CommandLine.Option(names = {"--releaseNotesSinceTag"}, description = "Optional base tag used as the lower bound for release notes instead of per-module tags")
+    @CommandLine.Option(names = {"--releaseNotesSinceTag"}, description = "Optional aggregated release tag used to resolve each module's highest reachable semver base tag instead of <newTag>^")
     private String releaseNotesSinceTag;
 
     public static void main(String... args) {
@@ -176,6 +176,8 @@ public class MavenBulkReleaseCli implements Runnable {
                     .skipTests(skipTests)
                     .dryRun(dryRun)
                     .switchInterModuleDepsToSnapshot(switchInterModuleDepsToSnapshot)
+                    .generateReleaseNotes(generateReleaseNotes)
+                    .releaseNotesSinceTag(releaseNotesSinceTag)
                     .runParallelism(runParallelism)
                     .logsToConsole(logsToConsole)
                     .build();
@@ -231,14 +233,11 @@ public class MavenBulkReleaseCli implements Runnable {
                     if (notesPath.getParent() != null) {
                         Files.createDirectories(notesPath.getParent());
                     }
-                    String notes = new ReleaseNotesGenerator().generate(result, releaseNotesSinceTag);
+                    String notes = result.getReleaseNotes();
                     log.info("Writing release notes to {}", notesPath);
                     Files.writeString(notesPath, notes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
                 } catch (Exception e) {
                     log.error("Failed to write release notes to file {}", releaseNotesFile, e);
-                    if (dryRun) {
-                        throw e;
-                    }
                 }
             }
         } catch (Exception e) {

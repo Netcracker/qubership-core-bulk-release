@@ -56,13 +56,14 @@ class ReleaseNotesGeneratorTest {
     }
 
     @Test
-    void resolveBaseTagUsesSinceTagAndRejectsMissingOrUnreachable(@TempDir Path tempDir) throws Exception {
+    void resolveBaseTagUsesSinceTagForFailedDeployRetryAndRejectsInvalidRefs(@TempDir Path tempDir) throws Exception {
         Path repo = initGitRepo(tempDir.resolve("mono"));
 
         writeAndCommit(repo, "mod-a/file.txt", "base", "feat: base");
+        git(repo, "tag", "mod-a-1.0.0");
         git(repo, "tag", "27.1-M1");
 
-        // Simulate a failed-deploy attempt that already pushed a module tag.
+        // Simulate a failed-deploy attempt that already pushed a module tag after 27.1-M1.
         writeAndCommit(repo, "mod-a/file.txt", "fix1", "fix: from failed deploy attempt");
         git(repo, "tag", "mod-a-1.0.1");
 
@@ -73,9 +74,10 @@ class ReleaseNotesGeneratorTest {
         Optional<String> defaultPrev = generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", null);
         assertEquals(Optional.of("mod-a-1.0.1"), defaultPrev);
 
-        // With sinceTag=27.1-M1, both commits since the last successful drop are captured.
+        // With sinceTag=27.1-M1, base resolves to mod-a-1.0.0 (highest mod-a tag reachable from 27.1-M1),
+        // capturing both commits from the failed attempt and the retry.
         Optional<String> sincePrev = generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", "27.1-M1");
-        assertEquals(Optional.of("27.1-M1"), sincePrev);
+        assertEquals(Optional.of("mod-a-1.0.0"), sincePrev);
         List<CommitEntry> commits = generator.collectCommits(repo, sincePrev.get(), "mod-a-1.0.2", "mod-a");
         assertEquals(2, commits.size());
 
@@ -94,6 +96,42 @@ class ReleaseNotesGeneratorTest {
         git(repo, "checkout", "main");
         assertThrows(IllegalArgumentException.class,
                 () -> generator.resolveBaseTag(repo, "mod-a-1.0.2", "mod-a", "26.4.1"));
+    }
+
+    @Test
+    void resolveBaseTagPreservesCommitsInModuleSkippedByPartialRelease(@TempDir Path tempDir) throws Exception {
+        Path repo = initGitRepo(tempDir.resolve("mono"));
+
+        writeAndCommit(repo, "mod-a/a.txt", "1", "feat: initial a");
+        writeAndCommit(repo, "mod-b/b.txt", "1", "feat: initial b");
+        git(repo, "tag", "mod-a-1.0.0");
+        git(repo, "tag", "mod-b-2.0.0");
+        git(repo, "tag", "26.3.0");
+
+        // Commit lands in mod-b before an intervening partial release of mod-a.
+        writeAndCommit(repo, "mod-b/b.txt", "2", "fix: mod-b change before partial release (#202)");
+
+        // Partial release 26.3.1 releases only mod-a, placing tag 26.3.1 after #202.
+        writeAndCommit(repo, "mod-a/a.txt", "2", "fix: mod-a hotfix");
+        git(repo, "tag", "mod-a-1.0.1");
+        git(repo, "tag", "26.3.1");
+
+        // Subsequent partial release releases mod-b and a brand-new mod-c.
+        writeAndCommit(repo, "mod-b/b.txt", "3", "fix: follow-up in mod-b");
+        git(repo, "tag", "mod-b-2.0.1");
+        writeAndCommit(repo, "mod-c/c.txt", "1", "feat: brand-new module");
+        git(repo, "tag", "mod-c-1.0.0");
+
+        // Highest mod-b tag reachable from 26.3.1 is mod-b-2.0.0, so #202 is preserved.
+        Optional<String> modBBase = generator.resolveBaseTag(repo, "mod-b-2.0.1", "mod-b", "26.3.1");
+        assertEquals(Optional.of("mod-b-2.0.0"), modBBase);
+        List<CommitEntry> modBCommits = generator.collectCommits(repo, modBBase.get(), "mod-b-2.0.1", "mod-b");
+        assertEquals(2, modBCommits.size());
+        assertTrue(modBCommits.stream().anyMatch(c -> c.subject().contains("#202")), modBCommits.toString());
+
+        // Brand-new mod-c has no prior tag reachable from 26.3.1 -> initial release.
+        Optional<String> modCBase = generator.resolveBaseTag(repo, "mod-c-1.0.0", "mod-c", "26.3.1");
+        assertEquals(Optional.empty(), modCBase);
     }
 
     @Test
