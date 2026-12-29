@@ -52,6 +52,11 @@ public class MavenEffectiveDependenciesCli implements Runnable {
             converter = RepositoriesFileConfigConverter.class)
     private List<RepositoryConfig> repositoriesFromFile = new ArrayList<>();
 
+    @CommandLine.Option(names = {"--branch"}, description = """
+            branch to use in all repositories instead of the one in their configs.
+            Repositories that do not have the branch are skipped""")
+    private String branch;
+
     @CommandLine.Option(names = {"--checkoutParallelism"}, description = "checkout parallelism")
     private int checkoutParallelism = 1;
 
@@ -104,10 +109,11 @@ public class MavenEffectiveDependenciesCli implements Runnable {
             String type1 = type1PomPath.getName(type1PomPath.getNameCount() - 1).toString();
             String type2 = type2PomPath.getName(type2PomPath.getNameCount() - 1).toString();
 
+            Set<RepositoryConfig> repos = Stream.concat(repositories.stream(), repositoriesFromFile.stream()).collect(Collectors.toSet());
+            if (branch != null) repos = service.selectBranch(repos, branch);
             Set<GAV> gavs1 = service.resolvePomsEffectiveDependencies(type1PomPath, mavenConfig);
             Set<GAV> gavs2 = service.resolvePomsEffectiveDependencies(type2PomPath, mavenConfig);
 
-            Set<RepositoryConfig> repos = Stream.concat(repositories.stream(), repositoriesFromFile.stream()).collect(Collectors.toSet());
             Config config = Config.builder(Path.of(baseDir, "repositories").toString(), gitConfig, mavenConfig, repos).build();
             Map<Integer, List<RepositoryInfo>> graph = service.resolveRepositories(config);
 
@@ -116,38 +122,26 @@ public class MavenEffectiveDependenciesCli implements Runnable {
             if (resultOutputFile != null && !resultOutputFile.isBlank()) {
                 // write the result
                 Path resultPath = resultOutputFile.startsWith("/") ? Path.of(resultOutputFile) : Paths.get(baseDir, resultOutputFile);
-                try {
-                    String result = yaml.writeValueAsString(diff);
-                    log.info("Writing to {} result:\n{}", resultPath, result);
-                    Files.writeString(resultPath, result, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-                } catch (Exception e) {
-                    log.error("Failed to write result to file {}", resultPath, e);
-                }
+                String result = yaml.writeValueAsString(diff);
+                log.info("Writing to {} result:\n{}", resultPath, result);
+                Files.writeString(resultPath, result, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
             if (gavsOutputFile != null && !gavsOutputFile.isBlank()) {
                 // write the result
                 Path resultPath = gavsOutputFile.startsWith("/") ? Path.of(gavsOutputFile) : Paths.get(baseDir, gavsOutputFile);
-                try {
-                    String gavs = diff.getGavs().stream().map(GAV::toString).collect(Collectors.joining("\n"));
-                    log.info("Writing to {} gavs:\n{}", resultPath, gavs);
-                    Files.writeString(resultPath, gavs, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-                } catch (Exception e) {
-                    log.error("Failed to write result to file {}", resultPath, e);
-                }
+                String gavs = diff.getGavs().stream().map(GAV::toString).collect(Collectors.joining("\n"));
+                log.info("Writing to {} gavs:\n{}", resultPath, gavs);
+                Files.writeString(resultPath, gavs, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
             if (implicitGavsOutputFile != null && !implicitGavsOutputFile.isBlank()) {
                 Set<GAV> implicitGavs1 = service.resolvePomsImplicitDependencies(type1PomPath);
                 Set<GAV> implicitGavs2 = service.resolvePomsImplicitDependencies(type2PomPath);
                 // write the result
                 Path resultPath = implicitGavsOutputFile.startsWith("/") ? Path.of(implicitGavsOutputFile) : Paths.get(baseDir, implicitGavsOutputFile);
-                try {
-                    String gavs = Stream.concat(implicitGavs1.stream(), implicitGavs2.stream())
-                            .map(GAV::toString).collect(Collectors.joining("\n"));
-                    log.info("Writing to {} gavs:\n{}", resultPath, gavs);
-                    Files.writeString(resultPath, gavs, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-                } catch (Exception e) {
-                    log.error("Failed to write result to file {}", resultPath, e);
-                }
+                String gavs = Stream.concat(implicitGavs1.stream(), implicitGavs2.stream())
+                        .map(GAV::toString).collect(Collectors.joining("\n"));
+                log.info("Writing to {} gavs:\n{}", resultPath, gavs);
+                Files.writeString(resultPath, gavs, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
         } catch (Exception e) {
             throw new IllegalStateException("Failed to resolve effective dependencies", e);

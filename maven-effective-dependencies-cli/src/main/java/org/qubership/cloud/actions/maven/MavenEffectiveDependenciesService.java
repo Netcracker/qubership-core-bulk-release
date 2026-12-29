@@ -200,6 +200,26 @@ public class MavenEffectiveDependenciesService {
         return moduleArtifactConsumer;
     }
 
+    /**
+     * Switches the repositories to the branch and leaves out the ones that do not have it.
+     *
+     * @throws IllegalArgumentException if no repository has the branch
+     */
+    public Set<RepositoryConfig> selectBranch(Set<RepositoryConfig> repositories, String branch) {
+        Set<RepositoryConfig> result = new LinkedHashSet<>();
+        for (RepositoryConfig repository : repositories) {
+            if (gitService.hasBranch(repository.getUrl(), branch)) {
+                result.add(RepositoryConfig.builder(repository).branch(branch).build());
+            } else {
+                log.info("Skipped, no branch {}: {}", branch, repository.getUrl());
+            }
+        }
+        if (result.isEmpty()) {
+            throw new IllegalArgumentException("No repository has the branch " + branch);
+        }
+        return result;
+    }
+
     public Map<Integer, List<RepositoryInfo>> resolveRepositories(Config config) {
         return repositoryService.buildDependencyGraph(config.getBaseDir(), config.getGitConfig(),
                 config.getRepositories(), config.getRepositoriesToReleaseFrom());

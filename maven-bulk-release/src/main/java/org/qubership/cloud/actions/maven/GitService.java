@@ -2,6 +2,7 @@ package org.qubership.cloud.actions.maven;
 
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.RefNotFoundException;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.lib.TextProgressMonitor;
@@ -75,6 +76,24 @@ public class GitService {
             }
         } catch (IOException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Reports whether the remote repository has the branch.
+     *
+     * @throws IllegalStateException if the repository cannot be read, for example when it does not exist or access is denied
+     */
+    public boolean hasBranch(String url, String branch) {
+        try {
+            return Git.lsRemoteRepository()
+                    .setCredentialsProvider(this.gitConfig.getCredentialsProvider())
+                    .setRemote(url)
+                    .setHeads(true)
+                    .callAsMap()
+                    .containsKey("refs/heads/" + branch);
+        } catch (GitAPIException e) {
+            throw new IllegalStateException("Failed to read the branches of " + url, e);
         }
     }
 

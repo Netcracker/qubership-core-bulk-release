@@ -8,6 +8,7 @@ import org.qubership.cloud.actions.renovate.converters.*;
 import org.qubership.cloud.actions.renovate.model.RenovateConfigOutputFormat;
 import picocli.CommandLine;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -88,7 +89,7 @@ public class RenovateConfigCli implements Runnable {
             Stream.concat(jsonListFromFiles.stream(), jsonList.stream())
                     .forEach(json -> config.putAll(renovateRulesService.mergeMaps(json, config)));
 
-            config.put("repositories", Stream.concat(repositories.stream(), repositoriesFromFile.stream())
+            List<Map<String, Object>> repositoryConfigs = Stream.concat(repositories.stream(), repositoriesFromFile.stream())
                     .map(r -> {
                         Map<String, Object> result = new LinkedHashMap<>();
                         result.put("repository", r.getDir());
@@ -107,14 +108,15 @@ public class RenovateConfigCli implements Runnable {
                                 .ifPresent(v -> result.put("addLabels", Arrays.stream(v.split(";"))
                                         .filter(s -> !s.isBlank()).toList()));
                         return result;
-                    }).toList());
+                    }).toList();
+            if (!repositoryConfigs.isEmpty()) config.put("repositories", repositoryConfigs);
 
             // group by the same groupId and version
             if (strictGavsFile != null) {
-                Files.readAllLines(Path.of(strictGavsFile)).stream().filter(l -> !l.isBlank()).map(GAV::new).forEach(strictGavs::add);
+                strictGavs.addAll(readGavs(strictGavsFile));
             }
             if (patchGavsFile != null) {
-                Files.readAllLines(Path.of(patchGavsFile)).stream().filter(l -> !l.isBlank()).map(GAV::new).forEach(patchGavs::add);
+                patchGavs.addAll(readGavs(patchGavsFile));
             }
             Map<String, Pattern> groupNamePatternsMap = groupNameMappings.stream().flatMap(m -> m.entrySet().stream())
                     .collect(Collectors.toMap(Map.Entry::getKey, p -> Pattern.compile(p.getValue().toString())));
@@ -129,17 +131,20 @@ public class RenovateConfigCli implements Runnable {
             };
             if (renovateConfigOutputFile != null && !renovateConfigOutputFile.isBlank()) {
                 // write the result
-                try {
-                    Path resultPath = Path.of(renovateConfigOutputFile);
-                    log.info("Writing to {} result:\n{}", resultPath, result);
-                    Files.writeString(resultPath, result, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-                } catch (Exception e) {
-                    log.error("Failed to write result to file {}", renovateConfigOutputFile, e);
-                }
+                Path resultPath = Path.of(renovateConfigOutputFile);
+                log.info("Writing to {} result:\n{}", resultPath, result);
+                Files.writeString(resultPath, result, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             }
         } catch (Exception e) {
             throw new IllegalStateException("Failed to build renovate config", e);
         }
+    }
+
+    private static List<GAV> readGavs(String file) throws IOException {
+        List<GAV> gavs = Files.readAllLines(Path.of(file)).stream().filter(l -> !l.isBlank()).map(GAV::new).toList();
+        // a config without rules would silently remove all version limits
+        if (gavs.isEmpty()) throw new IllegalArgumentException("No GAVs in the file " + file);
+        return gavs;
     }
 
 }
